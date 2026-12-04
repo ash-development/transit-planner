@@ -108,6 +108,8 @@ a{color:var(--accent)}
 </details>
 
 <button class="go" id="go" type="button">Find the fastest way</button>
+<button class="go" id="goFree" type="button" style="background:var(--card);color:var(--ink);border-color:var(--line);margin-top:8px">Free mode: no Google needed</button>
+<div class="meta" style="margin-top:4px">Free mode compares drive times to each stop and links to Google Maps for the transit part.</div>
 <div id="status" role="status" aria-live="polite"></div>
 
 <div id="map" role="region" aria-label="Map of options"></div>
@@ -354,6 +356,88 @@ function setView(v){view=v;$('vOut').setAttribute('aria-pressed',v==='out');$('v
 $('vOut').onclick=()=>setView('out'); $('vBack').onclick=()=>setView('back');
 $('rank').onchange=render; $('hideNoBack').onchange=render;
 
+
+/* ---------- free mode (OpenStreetMap services, no Google) ---------- */
+const sleep = ms => new Promise(r=>setTimeout(r,ms));
+async function nominatim(q){
+  const ck='nm1:'+q;
+  try{const c=JSON.parse(localStorage.getItem(ck)||'null'); if(c) return c}catch(e){}
+  await sleep(1100);
+  const r=await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&q='+encodeURIComponent(q));
+  const j=await r.json();
+  const v=j[0]?{latitude:+j[0].lat,longitude:+j[0].lon}:null;
+  if(v){try{localStorage.setItem(ck,JSON.stringify(v))}catch(e){}}
+  return v;
+}
+function gmAt(o,d,date){
+  const e=Math.floor(date.getTime()/1000);
+  return 'https://www.google.com/maps/dir/'+encodeURIComponent(o)+'/'+encodeURIComponent(d)+'/data=!4m6!4m5!2m3!6e0!7e2!8j'+e+'!3e3';
+}
+async function overpassStops(o,maxn,busn){
+  const q='[out:json][timeout:20];(node(around:15000,'+o.latitude+','+o.longitude+')["railway"="station"]["name"];'
+    +'node(around:8000,'+o.latitude+','+o.longitude+')["amenity"="bus_station"]["name"];);out body 80;';
+  const r=await fetch('https://overpass-api.de/api/interpreter?data='+encodeURIComponent(q));
+  const j=await r.json();
+  const rows=(j.elements||[]).map(e=>({name:e.tags.name,loc:{latitude:e.lat,longitude:e.lon},bus:e.tags.amenity==='bus_station'}))
+    .map(x=>({...x,d:dist(o,x.loc)})).sort((a,b)=>a.d-b.d);
+  const keep=[];
+  const trains=rows.filter(x=>!x.bus), buses=rows.filter(x=>x.bus);
+  [...trains.slice(0,maxn),...buses.slice(0,busn)].forEach(x=>{ if(!keep.some(k=>dist(k.loc,x.loc)<0.15)) keep.push(x) });
+  return keep;
+}
+async function runFree(){
+  if(!$('origin').value.trim()||!$('dest').value.trim()){status('Enter a start and a destination.',true);return}
+  store.set('origin',$('origin').value);store.set('dest',$('dest').value);store.set('presets2',$('presets').value);
+  $('go').disabled=true;$('goFree').disabled=true;$('out').innerHTML='';pinLayer.clearLayers();routeLayer.clearLayers();
+  try{
+    let depart=new Date($('when').value); if(isNaN(depart)||depart<Date.now()+60000) depart=new Date(Date.now()+60000);
+    startTime=depart; backTime=$('back').value?new Date($('back').value):null;
+    const buffer=+$('buffer').value, maxn=+$('maxn').value, busn=+$('busn').value, destText=$('dest').value.trim();
+    status('Finding your starting point...');
+    originLL = originCoords || await nominatim($('origin').value.trim());
+    if(!originLL) throw new Error('Could not find that starting point. Try a fuller address.');
+    status('Finding nearby stops...');
+    let stops = await overpassStops(originLL,maxn,busn).catch(()=>[]);
+    const presets=$('presets').value.split('\n').map(x=>x.trim()).filter(Boolean);
+    let n=0;
+    for(const p of presets){
+      n++; status('Looking up your saved stops ('+n+' of '+presets.length+')...');
+      const v=await nominatim(p).catch(()=>null);
+      if(v && !stops.some(k=>dist(k.loc,v)<0.15)) stops.push({name:p,loc:v,bus:/bus/i.test(p)});
+    }
+    if(!stops.length) throw new Error('No stops found.');
+    status('Timing the drives...');
+    const coords=[originLL,...stops.map(s=>s.loc)].map(c=>c.longitude+','+c.latitude).join(';');
+    const tr=await fetch('https://router.project-osrm.org/table/v1/driving/'+coords+'?sources=0&annotations=duration');
+    const tj=await tr.json();
+    if(!tj.durations) throw new Error('The free routing service did not answer. Try again in a minute.');
+    const rows=stops.map((s,i)=>({...s,sec:tj.durations[0][i+1]})).filter(x=>x.sec!=null).sort((a,b)=>a.sec-b.sec);
+    const olabel = originCoords ? originCoords.latitude+','+originCoords.longitude : $('origin').value;
+    $('seg').style.display='none';
+    $('out').innerHTML='<div class="card" style="cursor:default"><div class="meta">Free mode. Drive times are estimates without traffic. Transit times are not calculated here, so tap Transit to see schedules in Google Maps for that stop. If the time is not set when Maps opens, change it to the time shown.</div></div>'
+      + rows.map(r=>{
+        const m=mins(r.sec), park=new Date(depart.getTime()+r.sec*1000), board=new Date(park.getTime()+buffer*60000);
+        const sc=r.loc.latitude+','+r.loc.longitude;
+        let back='';
+        if(backTime) back='<a href="'+gmAt(destText,sc,backTime)+'" target="_blank" rel="noopener">Ride back (after '+fmtT(backTime)+')</a><a href="'+gm(sc,olabel,'driving')+'" target="_blank" rel="noopener">Drive home from here</a>';
+        return '<div class="card" style="cursor:default"><div class="top"><div class="name">'+esc(r.name)+'</div><div class="total">'+hm(m)+'</div></div>'
+          +'<div class="meta">Park around '+fmtT(park)+', leave the station after about '+fmtT(board)+'.</div>'
+          +'<div class="links"><a href="'+gmAt(sc,destText,board)+'" target="_blank" rel="noopener">Transit from here (depart '+fmtT(board)+')</a><a href="'+gm(olabel,sc,'driving')+'" target="_blank" rel="noopener">Drive leg</a>'+back+'</div></div>';
+      }).join('');
+    const pts=[[originLL.latitude,originLL.longitude]];
+    L.marker(pts[0],{icon:L.divIcon({className:'',html:'<div class="pin end">Start</div>',iconSize:[0,0]})}).addTo(pinLayer);
+    rows.forEach((r,i)=>{
+      L.marker([r.loc.latitude,r.loc.longitude],{icon:L.divIcon({className:'',html:'<div class="pin'+(i===0?' best':'')+'">'+hm(mins(r.sec))+'</div>',iconSize:[0,0]}),title:r.name}).addTo(pinLayer);
+      pts.push([r.loc.latitude,r.loc.longitude]);
+    });
+    map.fitBounds(pts,{padding:[30,30]});
+    status(rows.length+' stops, nearest first by drive time. Pins show the drive.');
+  }catch(e){
+    status('Free mode problem: '+e.message,true);
+  }finally{$('go').disabled=false;$('goFree').disabled=false}
+}
+$('goFree').onclick = runFree;
+
 /* ---------- main run ---------- */
 $('go').onclick = async () => {
   const key=cleanKey(); $('key').value=key;
@@ -429,7 +513,7 @@ $('go').onclick = async () => {
   }catch(e){
     const blocked = /load failed|failed to fetch|networkerror/i.test(e.message);
     if(/quota/i.test(e.message)){
-      status('Google says this key hit its daily limit for route lookups. It resets at midnight Pacific. You can raise the limit in Google Cloud under APIs and Services, Routes API, Quotas. Searches you already ran today are cached and still work.',true);
+      status('Google says this key hit its daily limit for route lookups. It resets at midnight Pacific. You can raise the limit in Google Cloud under APIs and Services, Routes API, Quotas. Searches you already ran today are cached and still work. You can also tap Free mode below, which does not use Google.',true);
       $('go').disabled=false; return;
     }
     status(blocked
