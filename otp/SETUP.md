@@ -6,7 +6,7 @@ This gives the planner page its own routing engine, with no daily limits. Plan o
 
 ```
 free -h
-df -h /opt
+df -h /root/mnt
 ```
 
 The graph build needs several GB of free memory. If the server has under 8 GB total, lower `OTP_BUILD_HEAP` in step 4 and stop some other containers during the build. You need roughly 5 GB of disk.
@@ -14,11 +14,11 @@ The graph build needs several GB of free memory. If the server has under 8 GB to
 ## 1. Copy this folder to the server
 
 ```
-sudo mkdir -p /opt/otp && sudo chown $USER /opt/otp
-# from your computer, or just clone the repo and copy the otp folder:
+mkdir -p /root/mnt/otp
+# clone the repo and copy the otp folder:
 git clone https://github.com/ash-development/transit-planner.git /tmp/tp
-cp -r /tmp/tp/otp/* /opt/otp/
-cd /opt/otp
+cp -r /tmp/tp/otp/. /root/mnt/otp/
+cd /root/mnt/otp
 ```
 
 ## 2. Download street map and schedules
@@ -35,13 +35,13 @@ This fetches OpenStreetMap for NJ and NY, trims it to North Jersey and NYC, and 
 
 1. Register free at https://developer.njtransit.com/registration/
 2. Sign in and download the rail and bus GTFS files.
-3. Save them in `/opt/otp/data/` as `njt-rail.gtfs.zip` and `njt-bus.gtfs.zip`.
+3. Save them in `/root/mnt/otp/data/` as `njt-rail.gtfs.zip` and `njt-bus.gtfs.zip`.
 
 Their terms let you download and host the data on your own server, which is what this does. Do not point the page at NJ TRANSIT's own servers.
 
 ## 4. Build the graph, then start the server
 
-Optional, to change memory: create `/opt/otp/.env` with `OTP_BUILD_HEAP=6G` and `OTP_HEAP=4G`.
+Optional, to change memory: create `/root/mnt/otp/.env` with `OTP_BUILD_HEAP=6G` and `OTP_HEAP=4G`.
 
 ```
 docker compose --profile build run --rm otp-build

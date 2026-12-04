@@ -1,5 +1,5 @@
 # OpenTripPlanner for the drive + transit planner.
-# Put this folder on ASHubuntu (for example /opt/otp), then follow SETUP.md.
+# Put this folder on ASHubuntu (it lives at /root/mnt/otp), then follow SETUP.md.
 #
 # Memory: the graph build for NJ + NYC needs a few GB. Change OTP_HEAP in .env if needed.
 services:
