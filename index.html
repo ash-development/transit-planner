@@ -90,6 +90,7 @@ a{color:var(--accent)}
   <select id="rank"><option value="there">Getting there</option><option value="home">Getting home</option></select></div>
 </div>
 <label class="chk"><input type="checkbox" id="hideNoBack" checked>Hide stops with no ride back at that time</label>
+<label class="chk"><input type="checkbox" id="savedOnly" checked>Only try my saved stops (skip auto-found ones)</label>
 
 <details>
   <summary>Settings</summary>
@@ -129,7 +130,7 @@ a{color:var(--accent)}
 const $ = id => document.getElementById(id);
 const cleanKey = () => $('key').value.replace(/[^A-Za-z0-9_-]/g,'');
 const store = {get(k,d){try{return localStorage.getItem(k)??d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
-const DEFAULT_PRESETS = "Montclair State University bus stop\nMontclair State University train station NJ\nAllwood Park and Ride Clifton NJ\nClifton Commons bus stop Clifton NJ\nWillowbrook Mall bus stop Wayne NJ\nRutherford NJ Transit station\nClifton NJ Transit station\nHoboken Terminal\nSecaucus Junction\nBay Street station Montclair NJ";
+const DEFAULT_PRESETS = "Montclair State University bus stop\nMontclair State University train station NJ\nAllwood Park and Ride Clifton NJ\nClifton Commons bus stop Clifton NJ\nWillowbrook Mall bus stop Wayne NJ\nWillowbrook Park and Ride Wayne NJ\nRutherford NJ Transit station\nClifton NJ Transit station\nHoboken Terminal\nSecaucus Junction\nBay Street station Montclair NJ";
 let originCoords = null, destLoc = null, startTime = null, backTime = null, originLL = null;
 let results = [], selected = null, view = 'out';
 
@@ -137,6 +138,7 @@ $('key').value = store.get('gkey','');
 $('engine').value = store.get('engine','google');
 $('otpurl').value = store.get('otpurl','');
 $('presets').value = store.get('presets2', DEFAULT_PRESETS);
+if(!store.get('mig_wb','')){store.set('mig_wb','1');if(!/willowbrook park/i.test($('presets').value)){$('presets').value=$('presets').value.trim()+'\nWillowbrook Park and Ride Wayne NJ';store.set('presets2',$('presets').value)}}
 $('origin').value = store.get('origin','');
 $('dest').value = store.get('dest','');
 (function(){
@@ -222,11 +224,12 @@ async function findStations(o, maxn){
   const found = new Map();
   const add = p => { if(!p||!p.location) return; const k=p.id||p.displayName.text; if(!found.has(k)) found.set(k,{id:k,name:p.displayName.text,loc:p.location}); };
   const mask='places.id,places.displayName,places.location';
-  const near = await api('https://places.googleapis.com/v1/places:searchNearby',{
+  const savedOnly = $('savedOnly').checked;
+  const near = savedOnly ? {places:[]} : await api('https://places.googleapis.com/v1/places:searchNearby',{
     includedTypes:['train_station','subway_station'],maxResultCount:20,rankPreference:'DISTANCE',
     locationRestriction:{circle:{center:o,radius:20000}}},mask).catch(()=>({places:[]}));
   (near.places||[]).slice(0,maxn).forEach(add);
-  const busn = +$('busn').value;
+  const busn = savedOnly ? 0 : +$('busn').value;
   if(busn>0){
     const bus = await api('https://places.googleapis.com/v1/places:searchNearby',{
       includedTypes:['bus_station','bus_stop'],maxResultCount:20,rankPreference:'DISTANCE',
@@ -285,6 +288,12 @@ function visible(){
   if(backTime && $('hideNoBack').checked) list = list.filter(r=>!(r.back&&r.back.none));
   list.sort((a,b)=>{
     if(home){const x=homeTime(a)||8e15,y=homeTime(b)||8e15;return x-y}
+    const ba=Math.floor(a.arrive/180000), bb=Math.floor(b.arrive/180000);
+    if(ba!==bb) return a.arrive-b.arrive;
+    const la=(a.legs||[]).length, lb=(b.legs||[]).length;
+    if(la!==lb) return la-lb;
+    const da=a.driveMin||0, db=b.driveMin||0;
+    if(da!==db) return da-db;
     return a.arrive-b.arrive;
   });
   return list;
@@ -477,7 +486,7 @@ async function oTransit(from,to,depart){
   };
 }
 async function otpStations(o,maxn,busn,progress){
-  let stops = await overpassStops(o,maxn,busn).catch(()=>[]);
+  let stops = $('savedOnly').checked ? [] : await overpassStops(o,maxn,busn).catch(()=>[]);
   const presets=$('presets').value.split('\n').map(x=>x.trim()).filter(Boolean);
   let n=0;
   for(const p of presets){
@@ -531,17 +540,18 @@ $('go').onclick = async () => {
 
     status('Finding nearby stops...');
     const stations = engine()==='otp' ? await otpStations(originLL,maxn,+$('busn').value,status) : await findStations(originLL,maxn);
-    let done=0, skipped=0;
+    let done=0, skipped=0; const skipLog=[];
     const work = async s => {
       try{
         const d = await drive(from, ll(s.loc), depart);
-        if(!d || d.sec/60>maxDrive){skipped++;return}
+        if(!d){skipped++;skipLog.push(s.name+': no driving route');return}
+        if(d.sec/60>maxDrive){skipped++;skipLog.push(s.name+': '+mins(d.sec)+' min drive, over your '+maxDrive+' min limit');return}
         const parkAt = new Date(depart.getTime()+d.sec*1000);
         const t = await transit(ll(s.loc),destW,new Date(parkAt.getTime()+buffer*60000));
-        if(!t){skipped++;return}
+        if(!t){skipped++;skipLog.push(s.name+': no transit option from there to the destination');return}
         const r={id:s.id,mode:'hybrid',name:s.name,loc:s.loc,driveMin:mins(d.sec),parkAt,board:t.board,arrive:t.arrive,legs:t.legs,polys:t.polys,drivePts:d.pts};
         results.push(r);
-      }catch(e){skipped++}
+      }catch(e){skipped++;skipLog.push(s.name+': '+e.message)}
       done++; status('Tested '+done+' of '+stations.length+' stops...'); render();
     };
     const queue=[...stations];
@@ -568,6 +578,7 @@ $('go').onclick = async () => {
     if(!results.length){status('No routes found for that time. Try a different departure time.',true);lastFitKey='';render();return}
     status(visible().length+' option'+(visible().length===1?'':'s')+' shown. Tap a pin or card to see its route.'+(engine()==='google'?' Used '+routeCalls+' new route lookups this run (repeat searches are cached).':''));
     lastFitKey=''; render();
+    if(skipLog.length){const d=document.createElement('details');d.innerHTML='<summary>'+skipLog.length+' stop'+(skipLog.length===1?'':'s')+' skipped</summary>'+skipLog.map(x=>'<div class="sub">'+x.replace(/[<>&]/g,'')+'</div>').join('');$('out').appendChild(d)}
   }catch(e){
     const blocked = /load failed|failed to fetch|networkerror/i.test(e.message);
     if(/quota/i.test(e.message)){
