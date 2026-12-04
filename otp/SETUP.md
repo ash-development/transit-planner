@@ -2,6 +2,10 @@
 
 This gives the planner page its own routing engine, with no daily limits. Plan on about an hour, plus waiting for downloads and the graph build.
 
+## Who runs this
+
+Run every command below with `sudo` if you are not logged in as root. Keep in mind that `/root` can only be read by root, so another user cannot `cd` into `/root/mnt/otp` without it. The simplest way is to open a root shell once with `sudo -i`, and the commands then work as written.
+
 ## 0. Check the server first
 
 ```
@@ -14,10 +18,10 @@ The graph build needs several GB of free memory. If the server has under 8 GB to
 ## 1. Copy this folder to the server
 
 ```
-mkdir -p /root/mnt/otp
+sudo mkdir -p /root/mnt/otp
 # clone the repo and copy the otp folder:
 git clone https://github.com/ash-development/transit-planner.git /tmp/tp
-cp -r /tmp/tp/otp/. /root/mnt/otp/
+sudo cp -r /tmp/tp/otp/. /root/mnt/otp/
 cd /root/mnt/otp
 ```
 
@@ -25,8 +29,8 @@ cd /root/mnt/otp
 
 ```
 sudo apt install -y curl unzip osmium-tool
-chmod +x fetch-data.sh
-./fetch-data.sh
+sudo chmod +x fetch-data.sh
+sudo ./fetch-data.sh
 ```
 
 This fetches OpenStreetMap for NJ and NY, trims it to North Jersey and NYC, and downloads MTA subway, MTA Manhattan bus and PATH schedules. If one line says it could not download a valid zip, the address moved. Find the current one on transit.land and edit the script.
@@ -44,9 +48,9 @@ Their terms let you download and host the data on your own server, which is what
 Optional, to change memory: create `/root/mnt/otp/.env` with `OTP_BUILD_HEAP=6G` and `OTP_HEAP=4G`.
 
 ```
-docker compose --profile build run --rm otp-build
-docker compose up -d otp
-docker compose logs -f otp
+sudo docker compose --profile build run --rm otp-build
+sudo docker compose up -d otp
+sudo docker compose logs -f otp
 ```
 
 The build takes a while and ends by writing `data/graph.obj`. When the log says the server is running, test it on the server:
@@ -79,10 +83,10 @@ Open the planner, go to Settings, set Routing engine to "My OpenTripPlanner serv
 
 ## Keeping it fresh
 
-Schedules change. About once a month, rerun `./fetch-data.sh`, replace the NJ TRANSIT files, then run the build command and `docker compose restart otp`.
+Schedules change. About once a month, rerun `sudo ./fetch-data.sh`, replace the NJ TRANSIT files, then run the build command and `sudo docker compose restart otp`.
 
 ## If something fails
 
 - **Build runs out of memory:** raise `OTP_BUILD_HEAP` or free memory, then rebuild.
 - **Page says the request was blocked:** the CORS lines in the Apache config do not match the page address, or the site is not on https.
-- **No transit results:** check that the NJ TRANSIT zips are in `data/` and that `docker compose logs otp` shows the graph loaded.
+- **No transit results:** check that the NJ TRANSIT zips are in `data/` and that `sudo docker compose logs otp` shows the graph loaded.
