@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Drive + Transit Planner</title>
+<style>
+:root{--bg:#f6f5f2;--card:#fff;--ink:#1c1b1a;--mute:#6b6761;--line:#e2dfd8;--accent:#0b6e4f;--accent-ink:#fff;--warn:#a4410f;--best:#e6f3ec}
+@media (prefers-color-scheme:dark){:root{--bg:#131312;--card:#1d1d1b;--ink:#efede8;--mute:#9b968d;--line:#32312d;--accent:#4cc38f;--accent-ink:#0a1a12;--warn:#f0a070;--best:#17291f}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}
+main{max-width:640px;margin:0 auto;padding:16px}
+h1{font-size:1.35rem;margin:4px 0 2px}
+p.sub{margin:0 0 14px;color:var(--mute);font-size:.92rem}
+label{display:block;font-size:.8rem;color:var(--mute);margin:10px 0 4px}
+input,textarea,select{width:100%;font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px}
+textarea{min-height:76px}
+.row{display:flex;gap:8px}.row>*{flex:1;min-width:0}
+button{font:inherit;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:10px 14px;cursor:pointer}
+button.go{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:600;width:100%;margin-top:14px}
+button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+details{margin-top:12px;border:1px solid var(--line);border-radius:8px;padding:8px 12px;background:var(--card)}
+summary{cursor:pointer;color:var(--mute);font-size:.9rem}
+#status{margin:14px 0 6px;color:var(--mute);font-size:.9rem;min-height:1.2em}
+#status.err{color:var(--warn)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin:10px 0}
+.card.best{background:var(--best);border-color:var(--accent)}
+.top{display:flex;justify-content:space-between;gap:10px;align-items:baseline}
+.name{font-weight:600}
+.total{font-variant-numeric:tabular-nums;font-weight:700;white-space:nowrap}
+.meta{color:var(--mute);font-size:.88rem;margin-top:4px}
+.tag{display:inline-block;font-size:.72rem;font-weight:700;background:var(--accent);color:var(--accent-ink);border-radius:99px;padding:1px 8px;margin-right:6px;vertical-align:1px}
+.links{margin-top:8px;font-size:.85rem;display:flex;gap:14px;flex-wrap:wrap}
+a{color:var(--accent)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+<h1>Drive + Transit Planner</h1>
+<p class="sub">Compares driving to different stations, then taking transit, against going all transit. Ranked by arrival time.</p>
+
+<label for="origin">From</label>
+<div class="row">
+  <input id="origin" placeholder="Address or place" autocomplete="off">
+  <button id="loc" type="button" style="flex:0 0 auto">Use my location</button>
+</div>
+
+<label for="dest">To</label>
+<input id="dest" placeholder="e.g. Penn Station, New York" autocomplete="off">
+
+<div class="row">
+  <div><label for="when">Leave</label>
+  <input id="when" type="datetime-local"></div>
+  <div><label for="buffer">Parking and walking buffer</label>
+  <select id="buffer"><option value="5">5 min</option><option value="10" selected>10 min</option><option value="15">15 min</option><option value="20">20 min</option></select></div>
+</div>
+
+<details>
+  <summary>Settings</summary>
+  <label for="key">Google API key (Routes API and Places API New enabled)</label>
+  <input id="key" type="password" placeholder="Stored only in this browser" autocomplete="off">
+  <label for="presets">Always include these stations (one per line)</label>
+  <textarea id="presets"></textarea>
+  <div class="row">
+    <div><label for="maxdrive">Skip stations farther than</label>
+    <select id="maxdrive"><option value="15">15 min drive</option><option value="25" selected>25 min drive</option><option value="40">40 min drive</option></select></div>
+    <div><label for="maxn">Stations to test</label>
+    <select id="maxn"><option value="6">6</option><option value="10" selected>10</option><option value="14">14</option></select></div>
+  </div>
+  <label for="busn">Bus stops to test (spread out around your start)</label>
+  <select id="busn"><option value="0">None</option><option value="4">4</option><option value="8" selected>8</option><option value="12">12</option></select>
+</details>
+
+<button class="go" id="go" type="button">Find the fastest way</button>
+<div id="status" role="status" aria-live="polite"></div>
+<div id="out"></div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const store = {get(k,d){try{return localStorage.getItem(k)??d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
+const DEFAULT_PRESETS = "Montclair State University bus stop\nMontclair State University train station NJ\nAllwood Park and Ride Clifton NJ\nClifton Commons bus stop Clifton NJ\nWillowbrook Mall bus stop Wayne NJ\nRutherford NJ Transit station\nClifton NJ Transit station\nHoboken Terminal\nSecaucus Junction\nBay Street station Montclair NJ";
+let originCoords = null;
+
+$('key').value = store.get('gkey','');
+$('presets').value = store.get('presets2', DEFAULT_PRESETS);
+$('origin').value = store.get('origin','');
+$('dest').value = store.get('dest','');
+function setDefaultTime(){
+  const d = new Date(Date.now()+5*60000); d.setSeconds(0,0);
+  const off = d.getTimezoneOffset()*60000;
+  $('when').value = new Date(d - off).toISOString().slice(0,16);
+}
+setDefaultTime();
+
+$('origin').addEventListener('input',()=>{originCoords=null});
+$('loc').onclick = () => {
+  if(!navigator.geolocation){status('This browser has no location access. Type an address instead.',true);return}
+  status('Getting your location...');
+  navigator.geolocation.getCurrentPosition(p=>{
+    originCoords = {latitude:p.coords.latitude, longitude:p.coords.longitude};
+    $('origin').value = 'My location';
+    status('Location set.');
+  }, e=>status('Could not get your location ('+e.message+'). Location needs https. Type an address instead.',true), {enableHighAccuracy:true,timeout:10000});
+};
+
+function status(t,err){const s=$('status');s.textContent=t;s.className=err?'err':''}
+const fmtT = d => d.toLocaleTimeString([], {hour:'numeric',minute:'2-digit'});
+const mins = s => Math.round(s/60);
+const secs = s => parseFloat(String(s).replace('s',''))||0;
+function hm(m){return m>=60? Math.floor(m/60)+' hr '+(m%60?m%60+' min':'') : m+' min'}
+
+async function api(url, body, mask){
+  const r = await fetch(url,{method:'POST',headers:{'Content-Type':'application/json','X-Goog-Api-Key':$('key').value.trim(),'X-Goog-FieldMask':mask},body:JSON.stringify(body)});
+  const j = await r.json().catch(()=>({}));
+  if(!r.ok){const m=(j.error&&j.error.message)||('HTTP '+r.status);throw new Error(m)}
+  return j;
+}
+const ll = c => ({location:{latLng:{latitude:c.latitude,longitude:c.longitude}}});
+
+async function resolveOrigin(){
+  if(originCoords) return originCoords;
+  const j = await api('https://places.googleapis.com/v1/places:searchText',{textQuery:$('origin').value.trim(),maxResultCount:1},'places.location,places.displayName');
+  if(!j.places||!j.places.length) throw new Error('Could not find that starting point.');
+  return j.places[0].location;
+}
+function dist(a,b){const R=6371,t=x=>x*Math.PI/180,dLa=t(b.latitude-a.latitude),dLo=t(b.longitude-a.longitude);
+  const h=Math.sin(dLa/2)**2+Math.cos(t(a.latitude))*Math.cos(t(b.latitude))*Math.sin(dLo/2)**2;return 2*R*Math.asin(Math.sqrt(h))}
+
+async function findStations(o, maxn){
+  const found = new Map();
+  const add = p => { if(!p||!p.location) return; const k=p.id||p.displayName.text; if(!found.has(k)) found.set(k,{id:k,name:p.displayName.text,loc:p.location}); };
+  const mask='places.id,places.displayName,places.location';
+  const near = await api('https://places.googleapis.com/v1/places:searchNearby',{
+    includedTypes:['train_station','subway_station'],maxResultCount:20,rankPreference:'DISTANCE',
+    locationRestriction:{circle:{center:o,radius:20000}}},mask).catch(()=>({places:[]}));
+  (near.places||[]).slice(0,maxn).forEach(add);
+  const busn = +$('busn').value;
+  if(busn>0){
+    const bus = await api('https://places.googleapis.com/v1/places:searchNearby',{
+      includedTypes:['bus_station','bus_stop'],maxResultCount:20,rankPreference:'DISTANCE',
+      locationRestriction:{circle:{center:o,radius:10000}}},mask).catch(()=>({places:[]}));
+    const picked=[];
+    for(const p of bus.places||[]){
+      if(picked.length>=busn) break;
+      if(!picked.some(x=>dist(x.location,p.location)<1.0)) picked.push(p);
+    }
+    picked.forEach(add);
+  }
+  const presets = $('presets').value.split('\n').map(s=>s.trim()).filter(Boolean);
+  for(const q of presets){
+    const j = await api('https://places.googleapis.com/v1/places:searchText',{textQuery:q,maxResultCount:1,
+      locationBias:{circle:{center:o,radius:30000}}},mask).catch(()=>({places:[]}));
+    add((j.places||[])[0]);
+  }
+  const list=[...found.values()];
+  // drop near-duplicates (within 150 m)
+  const out=[]; for(const s of list){ if(!out.some(x=>dist(x.loc,s.loc)<0.15)) out.push(s) }
+  return out;
+}
+
+async function drive(from, to, depart){
+  const j = await api('https://routes.googleapis.com/directions/v2:computeRoutes',{
+    origin:from,destination:to,travelMode:'DRIVE',routingPreference:'TRAFFIC_AWARE',departureTime:depart.toISOString()},'routes.duration');
+  if(!j.routes||!j.routes.length) return null;
+  return secs(j.routes[0].duration);
+}
+async function transit(from, destText, depart){
+  const j = await api('https://routes.googleapis.com/directions/v2:computeRoutes',{
+    origin:from,destination:{address:destText},travelMode:'TRANSIT',departureTime:depart.toISOString(),languageCode:'en-US',units:'IMPERIAL'},
+    'routes.duration,routes.legs.steps.travelMode,routes.legs.steps.staticDuration,routes.legs.steps.transitDetails');
+  if(!j.routes||!j.routes.length) return null;
+  const steps = j.routes[0].legs[0].steps||[];
+  let first=-1,last=-1;
+  steps.forEach((s,i)=>{if(s.transitDetails){if(first<0)first=i;last=i}});
+  if(first<0) return null;
+  const board = new Date(steps[first].transitDetails.stopDetails.departureTime);
+  let arrive = new Date(steps[last].transitDetails.stopDetails.arrivalTime).getTime();
+  for(let i=last+1;i<steps.length;i++) arrive += secs(steps[i].staticDuration)*1000;
+  const legs = steps.filter(s=>s.transitDetails).map(s=>{
+    const t=s.transitDetails, l=t.transitLine||{};
+    return (l.nameShort||l.name||'Transit')+' from '+((t.stopDetails.departureStop||{}).name||'stop');
+  });
+  return {board, arrive:new Date(arrive), legs};
+}
+
+function gm(o,d,mode){return 'https://www.google.com/maps/dir/?api=1&travelmode='+mode+'&origin='+encodeURIComponent(o)+'&destination='+encodeURIComponent(d)}
+const results=[]; let startTime;
+function render(){
+  const sorted=[...results].sort((a,b)=>a.arrive-b.arrive);
+  $('out').innerHTML = sorted.map((r,i)=>{
+    const total = mins((r.arrive-startTime)/1000);
+    const best = i===0 ? ' best':'';
+    const tag = i===0 ? '<span class="tag">FASTEST</span>':'';
+    const olabel = $('origin').value==='My location' && originCoords ? originCoords.latitude+','+originCoords.longitude : $('origin').value;
+    let body, links;
+    if(r.mode==='transit'){
+      body = '<div class="meta">Transit the whole way. Board '+fmtT(r.board)+': '+r.legs.join(', then ')+'.</div>';
+      links = '<a href="'+gm(olabel,$('dest').value,'transit')+'" target="_blank" rel="noopener">Open in Maps</a>';
+    }else{
+      body = '<div class="meta">Drive '+hm(r.driveMin)+', arrive '+fmtT(r.parkAt)+', wait until '+fmtT(r.board)+' ('+hm(Math.max(0,mins((r.board-r.parkAt)/1000)))+' at the station).</div>'
+        +'<div class="meta">'+r.legs.join(', then ')+'.</div>';
+      links = '<a href="'+gm(olabel,r.name,'driving')+'" target="_blank" rel="noopener">Drive leg</a>'
+        +'<a href="'+gm(r.name,$('dest').value,'transit')+'" target="_blank" rel="noopener">Transit leg</a>';
+    }
+    return '<div class="card'+best+'"><div class="top"><div class="name">'+tag+(r.mode==='transit'?'All transit from start':'Drive to '+esc(r.name))+'</div>'
+      +'<div class="total">'+hm(total)+'</div></div>'
+      +'<div class="meta">Arrive '+fmtT(r.arrive)+'</div>'+body+'<div class="links">'+links+'</div></div>';
+  }).join('');
+}
+function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+
+$('go').onclick = async () => {
+  const key=$('key').value.trim();
+  if(!key){document.querySelector('details').open=true;status('Paste your Google API key in Settings first.',true);return}
+  if(!$('origin').value.trim()||!$('dest').value.trim()){status('Enter a start and a destination.',true);return}
+  store.set('gkey',key);store.set('presets2',$('presets').value);store.set('origin',$('origin').value);store.set('dest',$('dest').value);
+  $('go').disabled=true; $('out').innerHTML=''; results.length=0;
+  try{
+    let depart = new Date($('when').value);
+    if(isNaN(depart)||depart<Date.now()+60000) depart=new Date(Date.now()+60000);
+    startTime=depart;
+    const buffer=+$('buffer').value, maxDrive=+$('maxdrive').value, maxn=+$('maxn').value;
+    status('Finding your starting point...');
+    const o = await resolveOrigin();
+    const from = ll(o);
+    status('Checking all transit from where you are...');
+    const base = await transit(from,$('dest').value.trim(),depart).catch(e=>{throw e});
+    if(base){results.push({mode:'transit',board:base.board,arrive:base.arrive,legs:base.legs});render()}
+    status('Finding nearby stations...');
+    const stations = await findStations(o,maxn);
+    let done=0, skipped=0;
+    const work = async s => {
+      try{
+        const d = await drive(from, ll(s.loc), depart);
+        if(d==null || d/60>maxDrive){skipped++;return}
+        const parkAt = new Date(depart.getTime()+d*1000);
+        const t = await transit(ll(s.loc),$('dest').value.trim(),new Date(parkAt.getTime()+buffer*60000));
+        if(t) results.push({mode:'hybrid',name:s.name,driveMin:mins(d),parkAt,board:t.board,arrive:t.arrive,legs:t.legs});
+        else skipped++;
+      }catch(e){skipped++}
+      done++; status('Tested '+done+' of '+stations.length+' stations...'); render();
+    };
+    const queue=[...stations];
+    await Promise.all([0,1,2].map(async()=>{while(queue.length){await work(queue.shift())}}));
+    if(!results.length) status('No routes found for that time. Try a different departure time.',true);
+    else status('Done. '+results.length+' option'+(results.length>1?'s':'')+' ranked by arrival time'+(skipped?' ('+skipped+' stations skipped as too far or with no service)':'')+'.');
+    render();
+  }catch(e){
+    const blocked = /load failed|failed to fetch|networkerror/i.test(e.message);
+    status(blocked
+      ? 'The browser blocked the request before it reached Google. This happens in file previews and in-app viewers. Open this page from a normal https web address in Safari or Chrome.'
+      : 'Something went wrong: '+e.message+'. Check that Routes API and Places API (New) are enabled for your key.',true);
+  }
+  finally{$('go').disabled=false}
+};
+</script>
+</body>
+</html>
