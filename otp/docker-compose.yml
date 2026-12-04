@@ -1,0 +1,30 @@
+# OpenTripPlanner for the drive + transit planner.
+# Put this folder on ASHubuntu (for example /opt/otp), then follow SETUP.md.
+#
+# Memory: the graph build for NJ + NYC needs a few GB. Change OTP_HEAP in .env if needed.
+services:
+  otp:
+    image: opentripplanner/opentripplanner:${OTP_VERSION:-2.10.0}
+    container_name: otp
+    restart: unless-stopped
+    command: ["--load", "--serve"]
+    environment:
+      JAVA_TOOL_OPTIONS: "-Xmx${OTP_HEAP:-4G}"
+      TZ: America/New_York
+    volumes:
+      - ./data:/var/opentripplanner
+    # Only the local machine can reach it. Apache proxies it out (see apache-otp.conf).
+    ports:
+      - "127.0.0.1:8080:8080"
+
+  # Run once, and again whenever you refresh the data:
+  #   docker compose --profile build run --rm otp-build
+  otp-build:
+    image: opentripplanner/opentripplanner:${OTP_VERSION:-2.10.0}
+    profiles: ["build"]
+    command: ["--build", "--save"]
+    environment:
+      JAVA_TOOL_OPTIONS: "-Xmx${OTP_BUILD_HEAP:-6G}"
+      TZ: America/New_York
+    volumes:
+      - ./data:/var/opentripplanner

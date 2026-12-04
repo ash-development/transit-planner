@@ -1,0 +1,88 @@
+# OpenTripPlanner on ASHubuntu
+
+This gives the planner page its own routing engine, with no daily limits. Plan on about an hour, plus waiting for downloads and the graph build.
+
+## 0. Check the server first
+
+```
+free -h
+df -h /opt
+```
+
+The graph build needs several GB of free memory. If the server has under 8 GB total, lower `OTP_BUILD_HEAP` in step 4 and stop some other containers during the build. You need roughly 5 GB of disk.
+
+## 1. Copy this folder to the server
+
+```
+sudo mkdir -p /opt/otp && sudo chown $USER /opt/otp
+# from your computer, or just clone the repo and copy the otp folder:
+git clone https://github.com/ash-development/transit-planner.git /tmp/tp
+cp -r /tmp/tp/otp/* /opt/otp/
+cd /opt/otp
+```
+
+## 2. Download street map and schedules
+
+```
+sudo apt install -y curl unzip osmium-tool
+chmod +x fetch-data.sh
+./fetch-data.sh
+```
+
+This fetches OpenStreetMap for NJ and NY, trims it to North Jersey and NYC, and downloads MTA subway, MTA Manhattan bus and PATH schedules. If one line says it could not download a valid zip, the address moved. Find the current one on transit.land and edit the script.
+
+## 3. Add NJ TRANSIT (needs your login)
+
+1. Register free at https://developer.njtransit.com/registration/
+2. Sign in and download the rail and bus GTFS files.
+3. Save them in `/opt/otp/data/` as `njt-rail.gtfs.zip` and `njt-bus.gtfs.zip`.
+
+Their terms let you download and host the data on your own server, which is what this does. Do not point the page at NJ TRANSIT's own servers.
+
+## 4. Build the graph, then start the server
+
+Optional, to change memory: create `/opt/otp/.env` with `OTP_BUILD_HEAP=6G` and `OTP_HEAP=4G`.
+
+```
+docker compose --profile build run --rm otp-build
+docker compose up -d otp
+docker compose logs -f otp
+```
+
+The build takes a while and ends by writing `data/graph.obj`. When the log says the server is running, test it on the server:
+
+```
+curl -s localhost:8080/otp/gtfs/v1 -H 'Content-Type: application/json' \
+  -d '{"query":"{ stops { name } }"}' | head -c 300
+```
+
+If the image tag is not found, check the current versions on Docker Hub (opentripplanner/opentripplanner) and set `OTP_VERSION` in `.env`.
+
+## 5. Put it on the web
+
+1. Add a DNS A record for `otp.ashie.lol` pointing at the server.
+2. Copy `apache-otp.conf` to `/etc/apache2/sites-available/otp.ashie.lol.conf`.
+3. Run:
+
+```
+sudo a2enmod proxy proxy_http headers rewrite ssl
+sudo a2ensite otp.ashie.lol
+sudo systemctl reload apache2
+sudo certbot --apache -d otp.ashie.lol
+```
+
+The config only allows calls from `https://ash-development.github.io`. Anyone who finds the address can still call it directly, so do not put anything private on it.
+
+## 6. Use it in the planner
+
+Open the planner, go to Settings, set Routing engine to "My OpenTripPlanner server", and enter `https://otp.ashie.lol`. Run a search.
+
+## Keeping it fresh
+
+Schedules change. About once a month, rerun `./fetch-data.sh`, replace the NJ TRANSIT files, then run the build command and `docker compose restart otp`.
+
+## If something fails
+
+- **Build runs out of memory:** raise `OTP_BUILD_HEAP` or free memory, then rebuild.
+- **Page says the request was blocked:** the CORS lines in the Apache config do not match the page address, or the site is not on https.
+- **No transit results:** check that the NJ TRANSIT zips are in `data/` and that `docker compose logs otp` shows the graph loaded.

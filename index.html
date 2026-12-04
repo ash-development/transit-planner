@@ -93,6 +93,10 @@ a{color:var(--accent)}
 
 <details>
   <summary>Settings</summary>
+  <label for="engine">Routing engine</label>
+  <select id="engine"><option value="google">Google (needs API key)</option><option value="otp">My OpenTripPlanner server</option></select>
+  <label for="otpurl">OpenTripPlanner server address</label>
+  <input id="otpurl" placeholder="https://otp.ashie.lol" autocomplete="off">
   <label for="key">Google API key (Routes API and Places API New enabled)</label>
   <input id="key" type="password" placeholder="Stored only in this browser" autocomplete="off">
   <label for="presets">Always include these stops (one per line)</label>
@@ -130,6 +134,8 @@ let originCoords = null, destLoc = null, startTime = null, backTime = null, orig
 let results = [], selected = null, view = 'out';
 
 $('key').value = store.get('gkey','');
+$('engine').value = store.get('engine','google');
+$('otpurl').value = store.get('otpurl','');
 $('presets').value = store.get('presets2', DEFAULT_PRESETS);
 $('origin').value = store.get('origin','');
 $('dest').value = store.get('dest','');
@@ -241,7 +247,7 @@ async function findStations(o, maxn){
   const out=[]; for(const s of [...found.values()]){ if(!out.some(x=>dist(x.loc,s.loc)<0.15)) out.push(s) }
   return out;
 }
-async function drive(from, to, depart){
+async function gDrive(from, to, depart){
   const j = await api('https://routes.googleapis.com/directions/v2:computeRoutes',{
     origin:from,destination:to,travelMode:'DRIVE',routingPreference:'TRAFFIC_AWARE',departureTime:depart.toISOString()},
     'routes.duration,routes.polyline.encodedPolyline');
@@ -249,7 +255,7 @@ async function drive(from, to, depart){
   const r=j.routes[0];
   return {sec:secs(r.duration), pts:r.polyline?decodePoly(r.polyline.encodedPolyline):[]};
 }
-async function transit(from, to, depart){
+async function gTransit(from, to, depart){
   const j = await api('https://routes.googleapis.com/directions/v2:computeRoutes',{
     origin:from,destination:to,travelMode:'TRANSIT',departureTime:depart.toISOString(),languageCode:'en-US',units:'IMPERIAL'},
     'routes.duration,routes.legs.steps.travelMode,routes.legs.steps.staticDuration,routes.legs.steps.polyline.encodedPolyline,routes.legs.steps.transitDetails');
@@ -438,10 +444,60 @@ async function runFree(){
 }
 $('goFree').onclick = runFree;
 
+
+/* ---------- OpenTripPlanner engine ---------- */
+const engine = () => $('engine').value;
+async function otpQuery(q){
+  const base=$('otpurl').value.trim().replace(/\/+$/,'');
+  const r=await fetch(base+'/otp/gtfs/v1',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({query:q})});
+  const j=await r.json().catch(()=>({}));
+  if(!r.ok||j.errors) throw new Error((j.errors&&j.errors[0]&&j.errors[0].message)||('OpenTripPlanner HTTP '+r.status));
+  return j.data;
+}
+const wp = w => { const c=w.location.latLng; return '{location:{coordinate:{latitude:'+c.latitude+',longitude:'+c.longitude+'}}}'; };
+function otpPlan(from,to,depart,modes){
+  return otpQuery('{planConnection(origin:'+wp(from)+' destination:'+wp(to)+' dateTime:{earliestDeparture:"'+depart.toISOString()+'"} modes:'+modes+' first:1){edges{node{start end legs{mode from{name departure{scheduledTime estimated{time}}} to{name arrival{scheduledTime estimated{time}}} route{shortName longName} legGeometry{points}}}}}}');
+}
+async function oDrive(from,to,depart){
+  const d=await otpPlan(from,to,depart,'{direct:[CAR] directOnly:true}');
+  const e=d.planConnection.edges; if(!e.length) return null;
+  const n=e[0].node;
+  return {sec:(new Date(n.end)-new Date(n.start))/1000, pts:n.legs.flatMap(l=>decodePoly(l.legGeometry.points))};
+}
+async function oTransit(from,to,depart){
+  const d=await otpPlan(from,to,depart,'{direct:[WALK] transitOnly:true transit:{transit:[{mode:RAIL},{mode:SUBWAY},{mode:BUS},{mode:TRAM},{mode:FERRY}]}}');
+  const e=d.planConnection.edges; if(!e.length) return null;
+  const n=e[0].node, ride=n.legs.filter(l=>l.mode!=='WALK');
+  if(!ride.length) return null;
+  const tm=x=>new Date((x.estimated&&x.estimated.time)||x.scheduledTime);
+  return {
+    board:tm(ride[0].from.departure), arrive:new Date(n.end),
+    legs:ride.map(l=>((l.route&&(l.route.shortName||l.route.longName))||l.mode)+' from '+l.from.name),
+    polys:n.legs.map(l=>({pts:decodePoly(l.legGeometry.points),walk:l.mode==='WALK'}))
+  };
+}
+async function otpStations(o,maxn,busn,progress){
+  let stops = await overpassStops(o,maxn,busn).catch(()=>[]);
+  const presets=$('presets').value.split('\n').map(x=>x.trim()).filter(Boolean);
+  let n=0;
+  for(const p of presets){
+    n++; progress('Looking up your saved stops ('+n+' of '+presets.length+')...');
+    const v=await nominatim(p).catch(()=>null);
+    if(v && !stops.some(k=>dist(k.loc,v)<0.15)) stops.push({name:p,loc:v});
+  }
+  return stops.map((s,i)=>({id:s.name+'#'+i,name:s.name,loc:s.loc}));
+}
+function drive(a,b,c){return engine()==='otp'?oDrive(a,b,c):gDrive(a,b,c)}
+function transit(a,b,c){return engine()==='otp'?oTransit(a,b,c):gTransit(a,b,c)}
+
 /* ---------- main run ---------- */
 $('go').onclick = async () => {
   const key=cleanKey(); $('key').value=key;
-  if(!key){document.querySelector('details').open=true;status('Paste your Google API key in Settings first.',true);return}
+  if(engine()==='otp'){
+    if(!$('otpurl').value.trim()){document.querySelector('details').open=true;status('Enter your OpenTripPlanner server address in Settings first.',true);return}
+    store.set('otpurl',$('otpurl').value.trim());
+  }else if(!key){document.querySelector('details').open=true;status('Paste your Google API key in Settings first.',true);return}
+  store.set('engine',engine());
   if(!$('origin').value.trim()||!$('dest').value.trim()){status('Enter a start and a destination.',true);return}
   store.set('gkey',key);store.set('presets2',$('presets').value);store.set('origin',$('origin').value);store.set('dest',$('dest').value);
   routeCalls=0; $('go').disabled=true; $('out').innerHTML=''; results=[]; selected=null; lastFitKey=''; view='out';
@@ -453,11 +509,13 @@ $('go').onclick = async () => {
     backTime = $('back').value ? new Date($('back').value) : null;
     if(backTime && backTime<=depart){status('The return time has to be after you leave.',true);return}
     const buffer=+$('buffer').value, maxDrive=+$('maxdrive').value, maxn=+$('maxn').value;
-    const destText=$('dest').value.trim(), destW={address:destText};
+    const destText=$('dest').value.trim();
+    let destW={address:destText};
     status('Finding your starting point and destination...');
-    originLL = originCoords || await geocode($('origin').value.trim());
+    originLL = originCoords || await (engine()==='otp' ? nominatim($('origin').value.trim()) : geocode($('origin').value.trim()));
     if(!originLL) throw new Error('Could not find that starting point.');
-    destLoc = await geocode(destText).catch(()=>null);
+    destLoc = await (engine()==='otp' ? nominatim(destText) : geocode(destText)).catch(()=>null);
+    if(engine()==='otp'){ if(!destLoc) throw new Error('Could not find that destination. Try a fuller address.'); destW = ll(destLoc); }
     const from = ll(originLL);
 
     status('Checking all transit from where you are...');
@@ -472,7 +530,7 @@ $('go').onclick = async () => {
     }
 
     status('Finding nearby stops...');
-    const stations = await findStations(originLL,maxn);
+    const stations = engine()==='otp' ? await otpStations(originLL,maxn,+$('busn').value,status) : await findStations(originLL,maxn);
     let done=0, skipped=0;
     const work = async s => {
       try{
@@ -508,7 +566,7 @@ $('go').onclick = async () => {
       await Promise.all([0,1,2].map(async()=>{while(q2.length){await backWork(q2.shift())}}));
     }
     if(!results.length){status('No routes found for that time. Try a different departure time.',true);lastFitKey='';render();return}
-    status(visible().length+' option'+(visible().length===1?'':'s')+' shown. Tap a pin or card to see its route. Used '+routeCalls+' new route lookups this run (repeat searches are cached).');
+    status(visible().length+' option'+(visible().length===1?'':'s')+' shown. Tap a pin or card to see its route.'+(engine()==='google'?' Used '+routeCalls+' new route lookups this run (repeat searches are cached).':''));
     lastFitKey=''; render();
   }catch(e){
     const blocked = /load failed|failed to fetch|networkerror/i.test(e.message);

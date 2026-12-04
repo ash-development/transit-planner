@@ -1,0 +1,6 @@
+data/*.zip
+data/*.pbf
+data/graph.obj
+data/streetGraph.obj
+tmp/
+.env
