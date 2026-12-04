@@ -34,13 +34,17 @@ sudo ./fetch-data.sh
 
 This fetches OpenStreetMap for NJ and NY, trims it to North Jersey and NYC, and downloads MTA subway, MTA Manhattan bus and PATH schedules. If one line says it could not download a valid zip, the address moved. Find the current one on transit.land and edit the script.
 
-## 3. Add NJ TRANSIT (needs your login)
+## 3. NJ TRANSIT schedules
 
-1. Register free at https://developer.njtransit.com/registration/
-2. Sign in and download the rail and bus GTFS files.
-3. Save them in `/root/mnt/otp/data/` as `njt-rail.gtfs.zip` and `njt-bus.gtfs.zip`.
+The download script already pulls public copies of the NJ TRANSIT rail and bus schedules, so you can build right away. When your developer account is approved at developer.njtransit.com, download the official rail and bus files and save them in `/root/mnt/otp/data/` as `njt-rail.gtfs.zip` and `njt-bus.gtfs.zip`, replacing the public copies. Their terms allow downloading and hosting the data on your own server, which is what this does. Do not point the page at NJ TRANSIT's own servers.
 
-Their terms let you download and host the data on your own server, which is what this does. Do not point the page at NJ TRANSIT's own servers.
+## PATH schedule
+
+The PATH file the script downloads ended service on 2026-06-01, so PATH trips will be missing. For a current one, make a free account at transit.land to get an API key, then run:
+
+```
+sudo TRANSITLAND_API_KEY=yourkey ./fetch-data.sh
+```
 
 ## 4. Build the graph, then start the server
 

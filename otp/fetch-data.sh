@@ -29,13 +29,19 @@ get() {  # name url
 get mta-subway https://rrgtfsfeeds.s3.amazonaws.com/gtfs_subway.zip
 get mta-bus-manhattan https://rrgtfsfeeds.s3.amazonaws.com/gtfs_m.zip
 # PATH: if this address has moved, find the current one on https://www.transit.land (search "PATH") and edit it here.
-get path https://data.trilliumtransit.com/gtfs/path-nj-us/path-nj-us.zip
+# This copy of the PATH schedule ended on 2026-06-01. If you have a free Transitland key, run:
+#   TRANSITLAND_API_KEY=yourkey ./fetch-data.sh
+if [ -n "${TRANSITLAND_API_KEY:-}" ]; then
+  get path "https://transit.land/api/v2/rest/feeds/f-dr5r-path~nj~us/download_latest_feed_version?apikey=${TRANSITLAND_API_KEY}"
+else
+  get path https://data.trilliumtransit.com/gtfs/path-nj-us/path-nj-us.zip
+  echo "   warning: this PATH schedule is expired, so PATH trips will be missing. See SETUP.md."
+fi
 
 echo
-echo "== NJ TRANSIT (manual step)"
-echo "NJ TRANSIT requires a free developer login, so it cannot be downloaded by this script."
-echo "1. Register at https://developer.njtransit.com/registration/"
-echo "2. Download the rail and bus GTFS files while signed in."
-echo "3. Save them as:  data/njt-rail.gtfs.zip   and   data/njt-bus.gtfs.zip"
+echo "== NJ TRANSIT (public copies from the Mobility Database, until your developer login is approved)"
+echo "Once approved, replace these two files with the official downloads from developer.njtransit.com."
+get njt-rail https://files.mobilitydatabase.org/mdb-509/latest.zip
+get njt-bus  https://files.mobilitydatabase.org/mdb-508/latest.zip
 echo
 ls -lh data
