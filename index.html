@@ -61,8 +61,20 @@ a{color:var(--accent)}
   <button id="loc" type="button" style="flex:0 0 auto">Use my location</button>
 </div>
 
-<label for="dest">To</label>
-<input id="dest" placeholder="e.g. Penn Station, New York" autocomplete="off">
+<label for="quick">To</label>
+<select id="quick" aria-label="Quick pick a Manhattan area">
+  <option value="">Quick pick a Manhattan area...</option>
+  <option value="Midtown Manhattan, New York, NY">Manhattan (general, Midtown)</option>
+  <option value="Penn Station, New York, NY">Penn Station</option>
+  <option value="Port Authority Bus Terminal, New York, NY">Port Authority</option>
+  <option value="Grand Central Terminal, New York, NY">Grand Central</option>
+  <option value="Times Square, New York, NY">Times Square</option>
+  <option value="Union Square, New York, NY">Union Square</option>
+  <option value="World Trade Center, New York, NY">Lower Manhattan (World Trade Center)</option>
+  <option value="Columbus Circle, New York, NY">Upper West Side (Columbus Circle)</option>
+  <option value="125th Street Harlem, New York, NY">Harlem (125th St)</option>
+</select>
+<input id="dest" placeholder="Or type any address" autocomplete="off" style="margin-top:8px">
 
 <div class="row">
   <div><label for="when">Leave</label>
@@ -167,6 +179,8 @@ async function api(url, body, mask){
 
 /* ---------- location ---------- */
 $('origin').addEventListener('input',()=>{originCoords=null});
+$('quick').onchange = () => { if($('quick').value) $('dest').value = $('quick').value; };
+$('dest').addEventListener('input',()=>{ $('quick').value=''; });
 $('loc').onclick = () => {
   if(!navigator.geolocation){status('This browser has no location access. Type an address instead.',true);return}
   status('Getting your location...');
