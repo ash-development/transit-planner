@@ -19,7 +19,6 @@ The graph build needs several GB of free memory. If the server has under 8 GB to
 
 ```
 sudo mkdir -p /root/mnt/otp
-# clone the repo and copy the otp folder:
 git clone https://github.com/ash-development/transit-planner.git /tmp/tp
 sudo cp -r /tmp/tp/otp/. /root/mnt/otp/
 cd /root/mnt/otp
