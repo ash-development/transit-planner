@@ -79,6 +79,7 @@ a{color:var(--accent)}
 
 <script>
 const $ = id => document.getElementById(id);
+const cleanKey = () => $('key').value.replace(/[^A-Za-z0-9_-]/g,'');
 const store = {get(k,d){try{return localStorage.getItem(k)??d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
 const DEFAULT_PRESETS = "Montclair State University bus stop\nMontclair State University train station NJ\nAllwood Park and Ride Clifton NJ\nClifton Commons bus stop Clifton NJ\nWillowbrook Mall bus stop Wayne NJ\nRutherford NJ Transit station\nClifton NJ Transit station\nHoboken Terminal\nSecaucus Junction\nBay Street station Montclair NJ";
 let originCoords = null;
@@ -112,7 +113,7 @@ const secs = s => parseFloat(String(s).replace('s',''))||0;
 function hm(m){return m>=60? Math.floor(m/60)+' hr '+(m%60?m%60+' min':'') : m+' min'}
 
 async function api(url, body, mask){
-  const r = await fetch(url,{method:'POST',headers:{'Content-Type':'application/json','X-Goog-Api-Key':$('key').value.trim(),'X-Goog-FieldMask':mask},body:JSON.stringify(body)});
+  const r = await fetch(url,{method:'POST',headers:{'Content-Type':'application/json','X-Goog-Api-Key':cleanKey(),'X-Goog-FieldMask':mask},body:JSON.stringify(body)});
   const j = await r.json().catch(()=>({}));
   if(!r.ok){const m=(j.error&&j.error.message)||('HTTP '+r.status);throw new Error(m)}
   return j;
@@ -212,7 +213,7 @@ function render(){
 function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
 
 $('go').onclick = async () => {
-  const key=$('key').value.trim();
+  const key=cleanKey(); $('key').value=key;
   if(!key){document.querySelector('details').open=true;status('Paste your Google API key in Settings first.',true);return}
   if(!$('origin').value.trim()||!$('dest').value.trim()){status('Enter a start and a destination.',true);return}
   store.set('gkey',key);store.set('presets2',$('presets').value);store.set('origin',$('origin').value);store.set('dest',$('dest').value);
