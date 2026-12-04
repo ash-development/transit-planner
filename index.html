@@ -101,10 +101,10 @@ a{color:var(--accent)}
     <div><label for="maxdrive">Skip stops farther than</label>
     <select id="maxdrive"><option value="15">15 min drive</option><option value="25" selected>25 min drive</option><option value="40">40 min drive</option></select></div>
     <div><label for="maxn">Stations to test</label>
-    <select id="maxn"><option value="6">6</option><option value="10" selected>10</option><option value="14">14</option></select></div>
+    <select id="maxn"><option value="6" selected>6</option><option value="10">10</option><option value="14">14</option></select></div>
   </div>
   <label for="busn">Bus stops to test (spread out around your start)</label>
-  <select id="busn"><option value="0">None</option><option value="4">4</option><option value="8" selected>8</option><option value="12">12</option></select>
+  <select id="busn"><option value="0">None</option><option value="4" selected>4</option><option value="8">8</option><option value="12">12</option></select>
 </details>
 
 <button class="go" id="go" type="button">Find the fastest way</button>
@@ -170,10 +170,23 @@ const ll = c => ({location:{latLng:{latitude:c.latitude,longitude:c.longitude}}}
 function dist(a,b){const R=6371,t=x=>x*Math.PI/180,dLa=t(b.latitude-a.latitude),dLo=t(b.longitude-a.longitude);
   const h=Math.sin(dLa/2)**2+Math.cos(t(a.latitude))*Math.cos(t(b.latitude))*Math.sin(dLo/2)**2;return 2*R*Math.asin(Math.sqrt(h))}
 
+let routeCalls=0;
+const hash=str=>{let h=5381;for(let i=0;i<str.length;i++)h=((h<<5)+h+str.charCodeAt(i))|0;return (h>>>0).toString(36)};
+function bucket(iso){const d=new Date(iso);d.setSeconds(0,0);d.setMinutes(Math.ceil(d.getMinutes()/5)*5);return d.toISOString()}
+function cacheGet(k){try{const v=JSON.parse(localStorage.getItem(k)||'null');if(v&&Date.now()-v.t<6*3600e3)return v.v}catch(e){}return null}
+function cachePut(k,v){try{localStorage.setItem(k,JSON.stringify({t:Date.now(),v}))}catch(e){try{Object.keys(localStorage).filter(x=>x.startsWith('rc3:')).forEach(x=>localStorage.removeItem(x))}catch(_){}}}
 async function api(url, body, mask){
+  const isRoute = url.includes('routes.googleapis.com');
+  let ck=null;
+  if(isRoute){
+    ck='rc3:'+hash(JSON.stringify({...body,departureTime:body.departureTime?bucket(body.departureTime):null})+mask);
+    const hit=cacheGet(ck); if(hit) return hit;
+    routeCalls++;
+  }
   const r = await fetch(url,{method:'POST',headers:{'Content-Type':'application/json','X-Goog-Api-Key':cleanKey(),'X-Goog-FieldMask':mask},body:JSON.stringify(body)});
   const j = await r.json().catch(()=>({}));
   if(!r.ok){const m=(j.error&&j.error.message)||('HTTP '+r.status);throw new Error(m)}
+  if(isRoute) cachePut(ck,j);
   return j;
 }
 
@@ -260,6 +273,7 @@ function homeTime(r){ return r.back && !r.back.none ? r.back.home : null }
 function visible(){
   const home = $('rank').value==='home' && backTime;
   let list = results.slice();
+  if(backTime) list = list.filter(r=>!(r.back&&r.back.skipped));
   if(backTime && $('hideNoBack').checked) list = list.filter(r=>!(r.back&&r.back.none));
   list.sort((a,b)=>{
     if(home){const x=homeTime(a)||8e15,y=homeTime(b)||8e15;return x-y}
@@ -346,7 +360,7 @@ $('go').onclick = async () => {
   if(!key){document.querySelector('details').open=true;status('Paste your Google API key in Settings first.',true);return}
   if(!$('origin').value.trim()||!$('dest').value.trim()){status('Enter a start and a destination.',true);return}
   store.set('gkey',key);store.set('presets2',$('presets').value);store.set('origin',$('origin').value);store.set('dest',$('dest').value);
-  $('go').disabled=true; $('out').innerHTML=''; results=[]; selected=null; lastFitKey=''; view='out';
+  routeCalls=0; $('go').disabled=true; $('out').innerHTML=''; results=[]; selected=null; lastFitKey=''; view='out';
   $('vOut').setAttribute('aria-pressed','true'); $('vBack').setAttribute('aria-pressed','false');
   try{
     let depart = new Date($('when').value);
@@ -384,26 +398,40 @@ $('go').onclick = async () => {
         const t = await transit(ll(s.loc),destW,new Date(parkAt.getTime()+buffer*60000));
         if(!t){skipped++;return}
         const r={id:s.id,mode:'hybrid',name:s.name,loc:s.loc,driveMin:mins(d.sec),parkAt,board:t.board,arrive:t.arrive,legs:t.legs,polys:t.polys,drivePts:d.pts};
-        if(backTime){
-          const bt = await transit(destW,ll(s.loc),backTime).catch(()=>null);
-          if(!bt) r.back={none:true};
-          else{
-            const atCar = new Date(bt.arrive.getTime()+buffer*60000);
-            const bd = await drive(ll(s.loc),from,atCar).catch(()=>null);
-            r.back = bd ? {board:bt.board,legs:bt.legs,polys:bt.polys,drivePts:bd.pts,atCar,home:new Date(atCar.getTime()+bd.sec*1000)} : {none:true};
-          }
-        }
         results.push(r);
       }catch(e){skipped++}
       done++; status('Tested '+done+' of '+stations.length+' stops...'); render();
     };
     const queue=[...stations];
     await Promise.all([0,1,2].map(async()=>{while(queue.length){await work(queue.shift())}}));
-    if(!results.length) status('No routes found for that time. Try a different departure time.',true);
-    else status('Done. '+visible().length+' option'+(visible().length===1?'':'s')+' shown'+(skipped?' ('+skipped+' stops skipped as too far or with no service)':'')+'. Tap a pin or card to see its route.');
+    if(backTime){
+      const top = results.filter(r=>r.mode==='hybrid').sort((a,b)=>a.arrive-b.arrive);
+      top.slice(8).forEach(r=>{r.back={skipped:true}});
+      const q2 = top.slice(0,8);
+      status('Checking the ride back for the best '+q2.length+' stops...');
+      const backWork = async r => {
+        try{
+          const bt = await transit(destW,ll(r.loc),backTime).catch(()=>null);
+          if(!bt) r.back={none:true};
+          else{
+            const atCar = new Date(bt.arrive.getTime()+buffer*60000);
+            const bd = await drive(ll(r.loc),from,atCar).catch(()=>null);
+            r.back = bd ? {board:bt.board,legs:bt.legs,polys:bt.polys,drivePts:bd.pts,atCar,home:new Date(atCar.getTime()+bd.sec*1000)} : {none:true};
+          }
+        }catch(e){r.back={none:true}}
+        render();
+      };
+      await Promise.all([0,1,2].map(async()=>{while(q2.length){await backWork(q2.shift())}}));
+    }
+    if(!results.length){status('No routes found for that time. Try a different departure time.',true);lastFitKey='';render();return}
+    status(visible().length+' option'+(visible().length===1?'':'s')+' shown. Tap a pin or card to see its route. Used '+routeCalls+' new route lookups this run (repeat searches are cached).');
     lastFitKey=''; render();
   }catch(e){
     const blocked = /load failed|failed to fetch|networkerror/i.test(e.message);
+    if(/quota/i.test(e.message)){
+      status('Google says this key hit its daily limit for route lookups. It resets at midnight Pacific. You can raise the limit in Google Cloud under APIs and Services, Routes API, Quotas. Searches you already ran today are cached and still work.',true);
+      $('go').disabled=false; return;
+    }
     status(blocked
       ? 'The browser blocked the request before it reached Google. Open this page from a normal https address in Safari or Chrome.'
       : 'Something went wrong: '+e.message,true);
