@@ -4,16 +4,19 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Drive + Transit Planner</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <style>
-:root{--bg:#f6f5f2;--card:#fff;--ink:#1c1b1a;--mute:#6b6761;--line:#e2dfd8;--accent:#0b6e4f;--accent-ink:#fff;--warn:#a4410f;--best:#e6f3ec}
-@media (prefers-color-scheme:dark){:root{--bg:#131312;--card:#1d1d1b;--ink:#efede8;--mute:#9b968d;--line:#32312d;--accent:#4cc38f;--accent-ink:#0a1a12;--warn:#f0a070;--best:#17291f}}
+:root{--bg:#f6f5f2;--card:#fff;--ink:#1c1b1a;--mute:#6b6761;--line:#e2dfd8;--accent:#0b6e4f;--accent-ink:#fff;--warn:#b3261e;--best:#e6f3ec;--drive:#2b5fd9}
+@media (prefers-color-scheme:dark){:root{--bg:#131312;--card:#1d1d1b;--ink:#efede8;--mute:#9b968d;--line:#32312d;--accent:#4cc38f;--accent-ink:#0a1a12;--warn:#ff8a80;--best:#17291f;--drive:#7da2ff}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}
-main{max-width:640px;margin:0 auto;padding:16px}
+main{max-width:720px;margin:0 auto;padding:16px}
 h1{font-size:1.35rem;margin:4px 0 2px}
 p.sub{margin:0 0 14px;color:var(--mute);font-size:.92rem}
 label{display:block;font-size:.8rem;color:var(--mute);margin:10px 0 4px}
 input,textarea,select{width:100%;font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px}
+input[type=checkbox]{width:auto;margin-right:8px}
+.chk{display:flex;align-items:center;font-size:.9rem;color:var(--ink);margin:12px 0 0}
 textarea{min-height:76px}
 .row{display:flex;gap:8px}.row>*{flex:1;min-width:0}
 button{font:inherit;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:10px 14px;cursor:pointer}
@@ -23,22 +26,34 @@ details{margin-top:12px;border:1px solid var(--line);border-radius:8px;padding:8
 summary{cursor:pointer;color:var(--mute);font-size:.9rem}
 #status{margin:14px 0 6px;color:var(--mute);font-size:.9rem;min-height:1.2em}
 #status.err{color:var(--warn)}
-.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin:10px 0}
-.card.best{background:var(--best);border-color:var(--accent)}
+#map{height:340px;border-radius:12px;border:1px solid var(--line);margin-top:6px;z-index:0}
+.seg{display:none;gap:0;margin:8px 0 0}
+.seg button{flex:1;border-radius:0}
+.seg button:first-child{border-radius:8px 0 0 8px}.seg button:last-child{border-radius:0 8px 8px 0;border-left:0}
+.seg button[aria-pressed=true]{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:8px 0;cursor:pointer}
+.card.sel{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent)}
+.card.best{background:var(--best)}
 .top{display:flex;justify-content:space-between;gap:10px;align-items:baseline}
 .name{font-weight:600}
 .total{font-variant-numeric:tabular-nums;font-weight:700;white-space:nowrap}
-.meta{color:var(--mute);font-size:.88rem;margin-top:4px}
-.tag{display:inline-block;font-size:.72rem;font-weight:700;background:var(--accent);color:var(--accent-ink);border-radius:99px;padding:1px 8px;margin-right:6px;vertical-align:1px}
-.links{margin-top:8px;font-size:.85rem;display:flex;gap:14px;flex-wrap:wrap}
+.meta{color:var(--mute);font-size:.86rem;margin-top:3px}
+.bad{color:var(--warn);font-weight:600}
+.tag{display:inline-block;font-size:.7rem;font-weight:700;background:var(--accent);color:var(--accent-ink);border-radius:99px;padding:1px 8px;margin-right:6px;vertical-align:1px}
+.links{margin-top:6px;font-size:.82rem;display:flex;gap:14px;flex-wrap:wrap}
 a{color:var(--accent)}
+.pin{transform:translate(-50%,-50%);background:#fff;color:#111;border:2px solid #0b6e4f;border-radius:14px;padding:2px 8px;font:700 12px system-ui,sans-serif;white-space:nowrap;box-shadow:0 1px 4px rgba(0,0,0,.35)}
+.pin.best{background:#0b6e4f;color:#fff}
+.pin.sel{outline:3px solid #2b5fd9}
+.pin.nob{border-color:#b3261e}
+.pin.end{background:#111;color:#fff;border-color:#111}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
 </head>
 <body>
 <main>
 <h1>Drive + Transit Planner</h1>
-<p class="sub">Compares driving to different stations, then taking transit, against going all transit. Ranked by arrival time.</p>
+<p class="sub">Compares driving to different stops, then taking transit, against all transit. Add a return time to check you can get back to your car.</p>
 
 <label for="origin">From</label>
 <div class="row">
@@ -52,18 +67,26 @@ a{color:var(--accent)}
 <div class="row">
   <div><label for="when">Leave</label>
   <input id="when" type="datetime-local"></div>
+  <div><label for="back">Heading back (optional)</label>
+  <input id="back" type="datetime-local"></div>
+</div>
+
+<div class="row">
   <div><label for="buffer">Parking and walking buffer</label>
   <select id="buffer"><option value="5">5 min</option><option value="10" selected>10 min</option><option value="15">15 min</option><option value="20">20 min</option></select></div>
+  <div><label for="rank">Rank by</label>
+  <select id="rank"><option value="there">Getting there</option><option value="home">Getting home</option></select></div>
 </div>
+<label class="chk"><input type="checkbox" id="hideNoBack" checked>Hide stops with no ride back at that time</label>
 
 <details>
   <summary>Settings</summary>
   <label for="key">Google API key (Routes API and Places API New enabled)</label>
   <input id="key" type="password" placeholder="Stored only in this browser" autocomplete="off">
-  <label for="presets">Always include these stations (one per line)</label>
+  <label for="presets">Always include these stops (one per line)</label>
   <textarea id="presets"></textarea>
   <div class="row">
-    <div><label for="maxdrive">Skip stations farther than</label>
+    <div><label for="maxdrive">Skip stops farther than</label>
     <select id="maxdrive"><option value="15">15 min drive</option><option value="25" selected>25 min drive</option><option value="40">40 min drive</option></select></div>
     <div><label for="maxn">Stations to test</label>
     <select id="maxn"><option value="6">6</option><option value="10" selected>10</option><option value="14">14</option></select></div>
@@ -74,27 +97,75 @@ a{color:var(--accent)}
 
 <button class="go" id="go" type="button">Find the fastest way</button>
 <div id="status" role="status" aria-live="polite"></div>
+
+<div id="map" role="region" aria-label="Map of options"></div>
+<div class="row seg" id="seg">
+  <button type="button" id="vOut" aria-pressed="true">Going</button>
+  <button type="button" id="vBack" aria-pressed="false">Coming back</button>
+</div>
 <div id="out"></div>
 </main>
 
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script>
 const $ = id => document.getElementById(id);
 const cleanKey = () => $('key').value.replace(/[^A-Za-z0-9_-]/g,'');
 const store = {get(k,d){try{return localStorage.getItem(k)??d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
 const DEFAULT_PRESETS = "Montclair State University bus stop\nMontclair State University train station NJ\nAllwood Park and Ride Clifton NJ\nClifton Commons bus stop Clifton NJ\nWillowbrook Mall bus stop Wayne NJ\nRutherford NJ Transit station\nClifton NJ Transit station\nHoboken Terminal\nSecaucus Junction\nBay Street station Montclair NJ";
-let originCoords = null;
+let originCoords = null, destLoc = null, startTime = null, backTime = null, originLL = null;
+let results = [], selected = null, view = 'out';
 
 $('key').value = store.get('gkey','');
 $('presets').value = store.get('presets2', DEFAULT_PRESETS);
 $('origin').value = store.get('origin','');
 $('dest').value = store.get('dest','');
-function setDefaultTime(){
+(function(){
   const d = new Date(Date.now()+5*60000); d.setSeconds(0,0);
-  const off = d.getTimezoneOffset()*60000;
-  $('when').value = new Date(d - off).toISOString().slice(0,16);
-}
-setDefaultTime();
+  $('when').value = new Date(d - d.getTimezoneOffset()*60000).toISOString().slice(0,16);
+})();
 
+/* ---------- map ---------- */
+const map = L.map('map',{zoomControl:true}).setView([40.85,-74.15],10);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; OpenStreetMap contributors'}).addTo(map);
+const pinLayer = L.layerGroup().addTo(map), routeLayer = L.layerGroup().addTo(map);
+
+function decodePoly(str){
+  let i=0,lat=0,lng=0;const out=[];
+  while(i<str.length){
+    let b,sh=0,r=0;
+    do{b=str.charCodeAt(i++)-63;r|=(b&31)<<sh;sh+=5}while(b>=32);
+    lat+=(r&1)?~(r>>1):(r>>1);
+    sh=0;r=0;
+    do{b=str.charCodeAt(i++)-63;r|=(b&31)<<sh;sh+=5}while(b>=32);
+    lng+=(r&1)?~(r>>1):(r>>1);
+    out.push([lat/1e5,lng/1e5]);
+  }
+  return out;
+}
+
+/* ---------- helpers ---------- */
+function status(t,err){const s=$('status');s.textContent=t;s.className=err?'err':''}
+function fmtT(d){
+  let t=d.toLocaleTimeString([], {hour:'numeric',minute:'2-digit'});
+  if(startTime && d.toDateString()!==startTime.toDateString()) t+=' '+d.toLocaleDateString([], {weekday:'short'});
+  return t;
+}
+const mins = s => Math.round(s/60);
+const secs = s => parseFloat(String(s).replace('s',''))||0;
+function hm(m){return m>=60? Math.floor(m/60)+' hr'+(m%60?' '+m%60+' min':'') : m+' min'}
+function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+const ll = c => ({location:{latLng:{latitude:c.latitude,longitude:c.longitude}}});
+function dist(a,b){const R=6371,t=x=>x*Math.PI/180,dLa=t(b.latitude-a.latitude),dLo=t(b.longitude-a.longitude);
+  const h=Math.sin(dLa/2)**2+Math.cos(t(a.latitude))*Math.cos(t(b.latitude))*Math.sin(dLo/2)**2;return 2*R*Math.asin(Math.sqrt(h))}
+
+async function api(url, body, mask){
+  const r = await fetch(url,{method:'POST',headers:{'Content-Type':'application/json','X-Goog-Api-Key':cleanKey(),'X-Goog-FieldMask':mask},body:JSON.stringify(body)});
+  const j = await r.json().catch(()=>({}));
+  if(!r.ok){const m=(j.error&&j.error.message)||('HTTP '+r.status);throw new Error(m)}
+  return j;
+}
+
+/* ---------- location ---------- */
 $('origin').addEventListener('input',()=>{originCoords=null});
 $('loc').onclick = () => {
   if(!navigator.geolocation){status('This browser has no location access. Type an address instead.',true);return}
@@ -103,32 +174,15 @@ $('loc').onclick = () => {
     originCoords = {latitude:p.coords.latitude, longitude:p.coords.longitude};
     $('origin').value = 'My location';
     status('Location set.');
-  }, e=>status('Could not get your location ('+e.message+'). Location needs https. Type an address instead.',true), {enableHighAccuracy:true,timeout:10000});
+  }, e=>status('Could not get your location ('+e.message+'). Type an address instead.',true), {enableHighAccuracy:true,timeout:10000});
 };
 
-function status(t,err){const s=$('status');s.textContent=t;s.className=err?'err':''}
-const fmtT = d => d.toLocaleTimeString([], {hour:'numeric',minute:'2-digit'});
-const mins = s => Math.round(s/60);
-const secs = s => parseFloat(String(s).replace('s',''))||0;
-function hm(m){return m>=60? Math.floor(m/60)+' hr '+(m%60?m%60+' min':'') : m+' min'}
-
-async function api(url, body, mask){
-  const r = await fetch(url,{method:'POST',headers:{'Content-Type':'application/json','X-Goog-Api-Key':cleanKey(),'X-Goog-FieldMask':mask},body:JSON.stringify(body)});
-  const j = await r.json().catch(()=>({}));
-  if(!r.ok){const m=(j.error&&j.error.message)||('HTTP '+r.status);throw new Error(m)}
-  return j;
-}
-const ll = c => ({location:{latLng:{latitude:c.latitude,longitude:c.longitude}}});
-
-async function resolveOrigin(){
-  if(originCoords) return originCoords;
-  const j = await api('https://places.googleapis.com/v1/places:searchText',{textQuery:$('origin').value.trim(),maxResultCount:1},'places.location,places.displayName');
-  if(!j.places||!j.places.length) throw new Error('Could not find that starting point.');
+/* ---------- Google calls ---------- */
+async function geocode(text){
+  const j = await api('https://places.googleapis.com/v1/places:searchText',{textQuery:text,maxResultCount:1},'places.location,places.displayName');
+  if(!j.places||!j.places.length) return null;
   return j.places[0].location;
 }
-function dist(a,b){const R=6371,t=x=>x*Math.PI/180,dLa=t(b.latitude-a.latitude),dLo=t(b.longitude-a.longitude);
-  const h=Math.sin(dLa/2)**2+Math.cos(t(a.latitude))*Math.cos(t(b.latitude))*Math.sin(dLo/2)**2;return 2*R*Math.asin(Math.sqrt(h))}
-
 async function findStations(o, maxn){
   const found = new Map();
   const add = p => { if(!p||!p.location) return; const k=p.id||p.displayName.text; if(!found.has(k)) found.set(k,{id:k,name:p.displayName.text,loc:p.location}); };
@@ -155,22 +209,21 @@ async function findStations(o, maxn){
       locationBias:{circle:{center:o,radius:30000}}},mask).catch(()=>({places:[]}));
     add((j.places||[])[0]);
   }
-  const list=[...found.values()];
-  // drop near-duplicates (within 150 m)
-  const out=[]; for(const s of list){ if(!out.some(x=>dist(x.loc,s.loc)<0.15)) out.push(s) }
+  const out=[]; for(const s of [...found.values()]){ if(!out.some(x=>dist(x.loc,s.loc)<0.15)) out.push(s) }
   return out;
 }
-
 async function drive(from, to, depart){
   const j = await api('https://routes.googleapis.com/directions/v2:computeRoutes',{
-    origin:from,destination:to,travelMode:'DRIVE',routingPreference:'TRAFFIC_AWARE',departureTime:depart.toISOString()},'routes.duration');
+    origin:from,destination:to,travelMode:'DRIVE',routingPreference:'TRAFFIC_AWARE',departureTime:depart.toISOString()},
+    'routes.duration,routes.polyline.encodedPolyline');
   if(!j.routes||!j.routes.length) return null;
-  return secs(j.routes[0].duration);
+  const r=j.routes[0];
+  return {sec:secs(r.duration), pts:r.polyline?decodePoly(r.polyline.encodedPolyline):[]};
 }
-async function transit(from, destText, depart){
+async function transit(from, to, depart){
   const j = await api('https://routes.googleapis.com/directions/v2:computeRoutes',{
-    origin:from,destination:{address:destText},travelMode:'TRANSIT',departureTime:depart.toISOString(),languageCode:'en-US',units:'IMPERIAL'},
-    'routes.duration,routes.legs.steps.travelMode,routes.legs.steps.staticDuration,routes.legs.steps.transitDetails');
+    origin:from,destination:to,travelMode:'TRANSIT',departureTime:depart.toISOString(),languageCode:'en-US',units:'IMPERIAL'},
+    'routes.duration,routes.legs.steps.travelMode,routes.legs.steps.staticDuration,routes.legs.steps.polyline.encodedPolyline,routes.legs.steps.transitDetails');
   if(!j.routes||!j.routes.length) return null;
   const steps = j.routes[0].legs[0].steps||[];
   let first=-1,last=-1;
@@ -183,76 +236,163 @@ async function transit(from, destText, depart){
     const t=s.transitDetails, l=t.transitLine||{};
     return (l.nameShort||l.name||'Transit')+' from '+((t.stopDetails.departureStop||{}).name||'stop');
   });
-  return {board, arrive:new Date(arrive), legs};
+  const polys = steps.filter(s=>s.polyline).map(s=>({pts:decodePoly(s.polyline.encodedPolyline),walk:s.travelMode==='WALK'}));
+  return {board, arrive:new Date(arrive), legs, polys};
 }
 
+/* ---------- rendering ---------- */
 function gm(o,d,mode){return 'https://www.google.com/maps/dir/?api=1&travelmode='+mode+'&origin='+encodeURIComponent(o)+'&destination='+encodeURIComponent(d)}
-const results=[]; let startTime;
-function render(){
-  const sorted=[...results].sort((a,b)=>a.arrive-b.arrive);
-  $('out').innerHTML = sorted.map((r,i)=>{
-    const total = mins((r.arrive-startTime)/1000);
-    const best = i===0 ? ' best':'';
-    const tag = i===0 ? '<span class="tag">FASTEST</span>':'';
-    const olabel = $('origin').value==='My location' && originCoords ? originCoords.latitude+','+originCoords.longitude : $('origin').value;
-    let body, links;
-    if(r.mode==='transit'){
-      body = '<div class="meta">Transit the whole way. Board '+fmtT(r.board)+': '+r.legs.join(', then ')+'.</div>';
-      links = '<a href="'+gm(olabel,$('dest').value,'transit')+'" target="_blank" rel="noopener">Open in Maps</a>';
-    }else{
-      body = '<div class="meta">Drive '+hm(r.driveMin)+', arrive '+fmtT(r.parkAt)+', wait until '+fmtT(r.board)+' ('+hm(Math.max(0,mins((r.board-r.parkAt)/1000)))+' at the station).</div>'
-        +'<div class="meta">'+r.legs.join(', then ')+'.</div>';
-      links = '<a href="'+gm(olabel,r.name,'driving')+'" target="_blank" rel="noopener">Drive leg</a>'
-        +'<a href="'+gm(r.name,$('dest').value,'transit')+'" target="_blank" rel="noopener">Transit leg</a>';
-    }
-    return '<div class="card'+best+'"><div class="top"><div class="name">'+tag+(r.mode==='transit'?'All transit from start':'Drive to '+esc(r.name))+'</div>'
-      +'<div class="total">'+hm(total)+'</div></div>'
-      +'<div class="meta">Arrive '+fmtT(r.arrive)+'</div>'+body+'<div class="links">'+links+'</div></div>';
-  }).join('');
+function homeTime(r){ return r.back && !r.back.none ? r.back.home : null }
+function visible(){
+  const home = $('rank').value==='home' && backTime;
+  let list = results.slice();
+  if(backTime && $('hideNoBack').checked) list = list.filter(r=>!(r.back&&r.back.none));
+  list.sort((a,b)=>{
+    if(home){const x=homeTime(a)||8e15,y=homeTime(b)||8e15;return x-y}
+    return a.arrive-b.arrive;
+  });
+  return list;
 }
-function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+function pinLabel(r,home){
+  if(home){const h=homeTime(r);return h?fmtT(h):'no ride'}
+  return hm(mins((r.arrive-startTime)/1000));
+}
+function render(){
+  const home = $('rank').value==='home' && !!backTime;
+  const list = visible();
+  if(!list.length){ $('out').innerHTML=''; pinLayer.clearLayers(); routeLayer.clearLayers(); return }
+  if(!selected || !list.some(r=>r.id===selected)) selected = list[0].id;
+  const olabel = originCoords && $('origin').value==='My location' ? originCoords.latitude+','+originCoords.longitude : $('origin').value;
+  const dest = $('dest').value;
+  $('out').innerHTML = list.map((r,i)=>{
+    const total = hm(mins((r.arrive-startTime)/1000));
+    const head = (home && homeTime(r)) ? 'Home '+fmtT(homeTime(r)) : total;
+    const tag = i===0 ? '<span class="tag">FASTEST</span>':'';
+    let going, links;
+    if(r.mode==='transit'){
+      going = 'Transit the whole way. Board '+fmtT(r.board)+': '+r.legs.join(', then ')+'. Arrive '+fmtT(r.arrive)+'.';
+      links = '<a href="'+gm(olabel,dest,'transit')+'" target="_blank" rel="noopener">Open in Maps</a>';
+    }else{
+      going = 'Drive '+hm(r.driveMin)+', park '+fmtT(r.parkAt)+', board '+fmtT(r.board)+' ('+r.legs.join(', then ')+'). Arrive '+fmtT(r.arrive)+'.';
+      links = '<a href="'+gm(olabel,r.name,'driving')+'" target="_blank" rel="noopener">Drive leg</a>'
+        +'<a href="'+gm(r.name,dest,'transit')+'" target="_blank" rel="noopener">Transit leg</a>';
+    }
+    let back='';
+    if(backTime){
+      if(!r.back) back='';
+      else if(r.back.none) back='<div class="meta bad">No ride back from '+esc(dest)+' at '+fmtT(backTime)+' or after.</div>';
+      else if(r.mode==='transit') back='<div class="meta">Back: board '+fmtT(r.back.board)+' ('+r.back.legs.join(', then ')+'). Home by '+fmtT(r.back.home)+'.</div>';
+      else back='<div class="meta">Back: board '+fmtT(r.back.board)+' ('+r.back.legs.join(', then ')+'), at your car '+fmtT(r.back.atCar)+', home by '+fmtT(r.back.home)+'.</div>';
+    }
+    return '<div class="card'+(i===0?' best':'')+(r.id===selected?' sel':'')+'" data-id="'+esc(r.id)+'" tabindex="0">'
+      +'<div class="top"><div class="name">'+tag+(r.mode==='transit'?'All transit':'Drive to '+esc(r.name))+'</div><div class="total">'+head+'</div></div>'
+      +'<div class="meta">'+going+'</div>'+back+'<div class="links">'+links+'</div></div>';
+  }).join('');
+  $('out').querySelectorAll('.card').forEach(el=>{
+    const pick=()=>{selected=el.dataset.id;render();document.getElementById('map').scrollIntoView({block:'nearest'})};
+    el.addEventListener('click',e=>{if(e.target.tagName!=='A')pick()});
+    el.addEventListener('keydown',e=>{if(e.key==='Enter')pick()});
+  });
+  $('seg').style.display = backTime ? 'flex' : 'none';
+  drawMap(list, home);
+}
+let lastFitKey='';
+function drawMap(list, home){
+  pinLayer.clearLayers(); routeLayer.clearLayers();
+  const pts=[];
+  if(originLL){ L.marker([originLL.latitude,originLL.longitude],{icon:L.divIcon({className:'',html:'<div class="pin end">Start</div>',iconSize:[0,0]})}).addTo(pinLayer); pts.push([originLL.latitude,originLL.longitude]); }
+  if(destLoc){ L.marker([destLoc.latitude,destLoc.longitude],{icon:L.divIcon({className:'',html:'<div class="pin end">End</div>',iconSize:[0,0]})}).addTo(pinLayer); pts.push([destLoc.latitude,destLoc.longitude]); }
+  list.forEach((r,i)=>{
+    if(!r.loc) return;
+    const cls='pin'+(i===0?' best':'')+(r.id===selected?' sel':'')+(r.back&&r.back.none?' nob':'');
+    const m=L.marker([r.loc.latitude,r.loc.longitude],{icon:L.divIcon({className:'',html:'<div class="'+cls+'" title="'+esc(r.name)+'">'+esc(pinLabel(r,home))+'</div>',iconSize:[0,0]}),title:r.name}).addTo(pinLayer);
+    m.on('click',()=>{selected=r.id;render()});
+    pts.push([r.loc.latitude,r.loc.longitude]);
+  });
+  const r = list.find(x=>x.id===selected);
+  const rp=[];
+  if(r){
+    const useBack = view==='back' && backTime && r.back && !r.back.none;
+    const polys = useBack ? (r.back.polys||[]) : (r.polys||[]);
+    polys.forEach(p=>{ L.polyline(p.pts,p.walk?{color:'#6b6761',weight:3,dashArray:'4 6'}:{color:'#0b6e4f',weight:5,opacity:.9}).addTo(routeLayer); rp.push(...p.pts) });
+    const dp = useBack ? r.back.drivePts : r.drivePts;
+    if(dp&&dp.length){ L.polyline(dp,{color:'#2b5fd9',weight:5,opacity:.85}).addTo(routeLayer); rp.push(...dp) }
+  }
+  const key = selected+'|'+view+'|'+results.length;
+  if(rp.length && key!==lastFitKey){ lastFitKey=key; map.fitBounds(rp,{padding:[30,30]}); }
+  else if(!rp.length && pts.length>1 && lastFitKey===''){ lastFitKey='init'; map.fitBounds(pts,{padding:[30,30]}); }
+}
+function setView(v){view=v;$('vOut').setAttribute('aria-pressed',v==='out');$('vBack').setAttribute('aria-pressed',v==='back');lastFitKey='';render()}
+$('vOut').onclick=()=>setView('out'); $('vBack').onclick=()=>setView('back');
+$('rank').onchange=render; $('hideNoBack').onchange=render;
 
+/* ---------- main run ---------- */
 $('go').onclick = async () => {
   const key=cleanKey(); $('key').value=key;
   if(!key){document.querySelector('details').open=true;status('Paste your Google API key in Settings first.',true);return}
   if(!$('origin').value.trim()||!$('dest').value.trim()){status('Enter a start and a destination.',true);return}
   store.set('gkey',key);store.set('presets2',$('presets').value);store.set('origin',$('origin').value);store.set('dest',$('dest').value);
-  $('go').disabled=true; $('out').innerHTML=''; results.length=0;
+  $('go').disabled=true; $('out').innerHTML=''; results=[]; selected=null; lastFitKey=''; view='out';
+  $('vOut').setAttribute('aria-pressed','true'); $('vBack').setAttribute('aria-pressed','false');
   try{
     let depart = new Date($('when').value);
     if(isNaN(depart)||depart<Date.now()+60000) depart=new Date(Date.now()+60000);
     startTime=depart;
+    backTime = $('back').value ? new Date($('back').value) : null;
+    if(backTime && backTime<=depart){status('The return time has to be after you leave.',true);return}
     const buffer=+$('buffer').value, maxDrive=+$('maxdrive').value, maxn=+$('maxn').value;
-    status('Finding your starting point...');
-    const o = await resolveOrigin();
-    const from = ll(o);
+    const destText=$('dest').value.trim(), destW={address:destText};
+    status('Finding your starting point and destination...');
+    originLL = originCoords || await geocode($('origin').value.trim());
+    if(!originLL) throw new Error('Could not find that starting point.');
+    destLoc = await geocode(destText).catch(()=>null);
+    const from = ll(originLL);
+
     status('Checking all transit from where you are...');
-    const base = await transit(from,$('dest').value.trim(),depart).catch(e=>{throw e});
-    if(base){results.push({mode:'transit',board:base.board,arrive:base.arrive,legs:base.legs});render()}
-    status('Finding nearby stations...');
-    const stations = await findStations(o,maxn);
+    const base = await transit(from,destW,depart);
+    if(base){
+      const r={id:'__transit',mode:'transit',board:base.board,arrive:base.arrive,legs:base.legs,polys:base.polys,drivePts:[]};
+      if(backTime){
+        const bt = await transit(destW,from,backTime).catch(()=>null);
+        r.back = bt ? {board:bt.board,legs:bt.legs,polys:bt.polys,drivePts:[],home:bt.arrive,atCar:bt.arrive} : {none:true};
+      }
+      results.push(r); render();
+    }
+
+    status('Finding nearby stops...');
+    const stations = await findStations(originLL,maxn);
     let done=0, skipped=0;
     const work = async s => {
       try{
         const d = await drive(from, ll(s.loc), depart);
-        if(d==null || d/60>maxDrive){skipped++;return}
-        const parkAt = new Date(depart.getTime()+d*1000);
-        const t = await transit(ll(s.loc),$('dest').value.trim(),new Date(parkAt.getTime()+buffer*60000));
-        if(t) results.push({mode:'hybrid',name:s.name,driveMin:mins(d),parkAt,board:t.board,arrive:t.arrive,legs:t.legs});
-        else skipped++;
+        if(!d || d.sec/60>maxDrive){skipped++;return}
+        const parkAt = new Date(depart.getTime()+d.sec*1000);
+        const t = await transit(ll(s.loc),destW,new Date(parkAt.getTime()+buffer*60000));
+        if(!t){skipped++;return}
+        const r={id:s.id,mode:'hybrid',name:s.name,loc:s.loc,driveMin:mins(d.sec),parkAt,board:t.board,arrive:t.arrive,legs:t.legs,polys:t.polys,drivePts:d.pts};
+        if(backTime){
+          const bt = await transit(destW,ll(s.loc),backTime).catch(()=>null);
+          if(!bt) r.back={none:true};
+          else{
+            const atCar = new Date(bt.arrive.getTime()+buffer*60000);
+            const bd = await drive(ll(s.loc),from,atCar).catch(()=>null);
+            r.back = bd ? {board:bt.board,legs:bt.legs,polys:bt.polys,drivePts:bd.pts,atCar,home:new Date(atCar.getTime()+bd.sec*1000)} : {none:true};
+          }
+        }
+        results.push(r);
       }catch(e){skipped++}
-      done++; status('Tested '+done+' of '+stations.length+' stations...'); render();
+      done++; status('Tested '+done+' of '+stations.length+' stops...'); render();
     };
     const queue=[...stations];
     await Promise.all([0,1,2].map(async()=>{while(queue.length){await work(queue.shift())}}));
     if(!results.length) status('No routes found for that time. Try a different departure time.',true);
-    else status('Done. '+results.length+' option'+(results.length>1?'s':'')+' ranked by arrival time'+(skipped?' ('+skipped+' stations skipped as too far or with no service)':'')+'.');
-    render();
+    else status('Done. '+visible().length+' option'+(visible().length===1?'':'s')+' shown'+(skipped?' ('+skipped+' stops skipped as too far or with no service)':'')+'. Tap a pin or card to see its route.');
+    lastFitKey=''; render();
   }catch(e){
     const blocked = /load failed|failed to fetch|networkerror/i.test(e.message);
     status(blocked
-      ? 'The browser blocked the request before it reached Google. This happens in file previews and in-app viewers. Open this page from a normal https web address in Safari or Chrome.'
-      : 'Something went wrong: '+e.message+'. Check that Routes API and Places API (New) are enabled for your key.',true);
+      ? 'The browser blocked the request before it reached Google. Open this page from a normal https address in Safari or Chrome.'
+      : 'Something went wrong: '+e.message,true);
   }
   finally{$('go').disabled=false}
 };
