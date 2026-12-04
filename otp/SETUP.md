@@ -55,7 +55,7 @@ sudo docker compose logs -f otp
 The build takes a while and ends by writing `data/graph.obj`. When the log says the server is running, test it on the server:
 
 ```
-curl -s localhost:8081/otp/gtfs/v1 -H 'Content-Type: application/json' \
+curl -s localhost:8082/otp/gtfs/v1 -H 'Content-Type: application/json' \
   -d '{"query":"{ stops { name } }"}' | head -c 300
 ```
 
